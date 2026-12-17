@@ -2612,7 +2612,7 @@ button:disabled { opacity:.42; cursor:not-allowed; }
         <label class="field-label" for="username">用户名或项目名</label>
         <div class="field-row">
           <input id="username" name="username" placeholder="用户名或项目名，例如 alice" maxlength="32" aria-required="true">
-          <button id="submit-btn" class="btn-primary" type="submit">申请 Token</button>
+          <button id="submit-btn" class="btn-primary" type="submit">申请令牌</button>
         </div>
       </form>
       <p class="hint">2-32 位小写字母、数字、<code>-</code>、<code>_</code></p>
