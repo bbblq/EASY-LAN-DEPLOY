@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web 应用快速上线测试平台 · 演示站点</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+         background: radial-gradient(circle at 20% 10%, #dbeafe, #f4f7fb 55%); color: #182230;
+         font: 15px/1.7 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  .card { max-width: 640px; background: #fff; border: 1px solid #dfe6ef; border-radius: 18px;
+          padding: 30px; box-shadow: 0 18px 50px rgba(25, 45, 80, .10); }
+  .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #e8f7ee;
+           color: #0f7b3f; font-size: 13px; font-weight: 700; }
+  h1 { margin: 12px 0 8px; font-size: 26px; }
+  p { margin: 10px 0; color: #4b5a6d; }
+  code { background: #f1f4f9; border-radius: 6px; padding: 2px 6px;
+         font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; }
+  a { color: #2563eb; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <span class="badge">部署成功</span>
+    <h1>这是 <code>demo</code> 用户的演示站点</h1>
+    <p>这个页面是通过 <code>POST /api/deploy</code> 上传的静态文件，保存在服务器目录
+       <code>data/sites/demo/</code>，访问地址是 <code>/demo/</code>。</p>
+    <p>其他用户（例如 alice、bob）会部署到各自独立的目录和地址，互不覆盖、互不冲突。</p>
+    <p>部署令牌示例只用于测试，生产使用时建议在 <a href="/admin">管理后台</a> 重置令牌并切换到人工审核。</p>
+  </main>
+</body>
+</html>

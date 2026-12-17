@@ -1,0 +1,12 @@
+services:
+  lan-deploy:
+    build: .
+    container_name: lan-deploy
+    # Linux 下使用 host 网络，后端应用自动分配的端口才能直接被局域网访问。
+    # Docker Desktop（Windows/macOS）请移除 network_mode，改成映射 8787 和 20000-20999 端口。
+    network_mode: host
+    volumes:
+      - ./data:/data
+    environment:
+      LAN_DEPLOY_DATA: /data
+    restart: unless-stopped

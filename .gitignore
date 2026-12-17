@@ -1,0 +1,20 @@
+# Runtime data and secrets
+/data/
+/demo-credentials.txt
+*.log
+*.pid
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node
+node_modules/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

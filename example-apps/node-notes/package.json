@@ -1,0 +1,12 @@
+{
+  "name": "lan-deploy-node-notes-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Node.js + SQLite demo for LAN Deploy",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
