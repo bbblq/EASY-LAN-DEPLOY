@@ -13,6 +13,9 @@ Environment=LAN_DEPLOY_HOST=0.0.0.0
 Environment=LAN_DEPLOY_PORT=80
 Environment=LAN_DEPLOY_APP_PORT_MIN=20000
 Environment=LAN_DEPLOY_APP_PORT_MAX=20999
+# 依赖安装默认使用国内镜像；如需官方源可改为 https://pypi.org/simple 和 https://registry.npmjs.org
+Environment=LAN_DEPLOY_PYPI_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
+Environment=LAN_DEPLOY_NPM_REGISTRY=https://registry.npmmirror.com
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 /opt/lan-deploy/server.py
 # 非 root 用户需要绑定 80 端口的权限

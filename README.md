@@ -39,6 +39,9 @@
   - Node.js 后端：自动安装 npm 依赖、分配端口
 - **数据持久化**：每个用户有独立的 `DATA_DIR`，适合直接用 SQLite；重新部署不会清空数据。
 - **失败回滚**：新版本启动失败时保留上一次成功部署的版本，并返回日志尾部方便排查。
+- **崩溃自动拉起**：运行期间应用进程意外退出后自动重启（默认最多连续 5 次，2s 起指数退避）；达到上限标记为启动失败，可在后台手动重启或重新部署。
+- **国内依赖镜像**：Python 默认走清华 PyPI 源、Node 默认走 npmmirror；可通过环境变量切换为官方源或内网镜像。
+- **更宽松的构建限制**：默认单次上传 256 MB、解压 1 GB、20000 个文件、依赖安装/构建 900 秒、启动检查 60 秒。
 - **管理后台**：自动通过 / 人工审核、批量创建用户、重置令牌、查看日志、重启应用、删除用户。
 - **开箱即看**：内置瑞士风格首页、Noto Sans SC / Inter / IBM Plex Mono 本地字体，不依赖外网字体 CDN。
 
@@ -198,6 +201,8 @@ sudo journalctl -u lan-deploy -f
 
 仓库中的 unit 默认监听 **80 端口**，并通过 `AmbientCapabilities=CAP_NET_BIND_SERVICE` 允许非 root 的 `landeploy` 用户绑定 80 端口。服务已设置 `KillMode=control-group`，停止时会一并结束用户应用；控制面重启后会尝试重新拉起数据库中记录的运行时应用。
 
+unit 中已写入默认国内镜像环境变量（`LAN_DEPLOY_PYPI_INDEX`、`LAN_DEPLOY_NPM_REGISTRY`）；需要切换官方源或内网镜像时，修改 `/etc/systemd/system/lan-deploy.service` 后执行 `sudo systemctl daemon-reload && sudo systemctl restart lan-deploy`。自动重启默认启用，相关参数见下方环境变量表。
+
 5. 用 ufw / 上级防火墙只允许办公网段访问（把 `192.168.20.0/24` 换成你的网段）：
 
 ```bash
@@ -244,11 +249,18 @@ data/
 | `LAN_DEPLOY_DATA` | `./data` | 数据目录 |
 | `LAN_DEPLOY_PUBLIC_URL` | 空 | 对外基地址（反向代理后使用） |
 | `LAN_DEPLOY_ADMIN_TOKEN` | 自动生成 | 覆盖管理员令牌 |
-| `LAN_DEPLOY_MAX_UPLOAD_MB` | `64` | 单次上传大小上限 |
-| `LAN_DEPLOY_MAX_UNPACKED_MB` | `256` | 解压后大小上限 |
+| `LAN_DEPLOY_MAX_UPLOAD_MB` | `256` | 单次上传大小上限（MB） |
+| `LAN_DEPLOY_MAX_UNPACKED_MB` | `1024` | 解压后大小上限（MB） |
+| `LAN_DEPLOY_MAX_FILES` | `20000` | 单次部署最多文件数 |
 | `LAN_DEPLOY_APP_PORT_MIN` / `MAX` | `20000` / `20999` | 后端应用自动分配的端口范围 |
-| `LAN_DEPLOY_APP_START_TIMEOUT` | `30` | 应用启动健康检查超时（秒） |
-| `LAN_DEPLOY_APP_INSTALL_TIMEOUT` | `300` | 依赖安装/构建超时（秒） |
+| `LAN_DEPLOY_APP_START_TIMEOUT` | `60` | 应用启动健康检查超时（秒） |
+| `LAN_DEPLOY_APP_INSTALL_TIMEOUT` | `900` | 依赖安装/构建超时（秒） |
+| `LAN_DEPLOY_AUTO_RESTART` | `1` | 是否启用崩溃自动重启；设为 `0` 关闭 |
+| `LAN_DEPLOY_AUTO_RESTART_MAX_ATTEMPTS` | `5` | 连续快速失败时的最大自动重启次数 |
+| `LAN_DEPLOY_AUTO_RESTART_STABLE_SECONDS` | `120` | 应用稳定运行多少秒后重置失败计数 |
+| `LAN_DEPLOY_AUTO_RESTART_INTERVAL` | `2` | 进程健康检查间隔（秒） |
+| `LAN_DEPLOY_PYPI_INDEX` | `https://pypi.tuna.tsinghua.edu.cn/simple` | Python 依赖源（pip / uv）；设为 `https://pypi.org/simple` 可切回官方源 |
+| `LAN_DEPLOY_NPM_REGISTRY` | `https://registry.npmmirror.com` | Node 依赖源（npm）；设为 `https://registry.npmjs.org` 可切回官方源 |
 | `LAN_DEPLOY_TRUST_PROXY` | 不启用 | 设为 `1` 时信任 `X-Forwarded-Proto` |
 
 ## 接口速览
@@ -303,21 +315,21 @@ data/
 - 需要 PostgreSQL/MySQL/Redis、消息队列、后台 worker 的服务
 - 需要同时启动多个服务的项目（例如前端 + 独立后端 API + 定时任务）
 - 需要强隔离、多租户、资源配额、审计、公网 HTTPS 的正式业务
-- 需要上传超大文件或长时间构建的项目（默认上传 64 MB、解压 256 MB、安装/构建超时 300 秒）
+- 需要上传超大文件或极长时间构建的项目（默认单次上传 256 MB、解压 1 GB、最多 20000 个文件、安装/构建超时 900 秒）
 
 ### 其他局限
 
 - **仅适合可信内部环境**：后端应用以同一个系统用户（如 `landeploy`）执行，**不是容器级强隔离**；能读取同机文件和其他用户目录，不适合运行不受信任的代码。
 - **没有资源配额**：未限制每个应用的内存、CPU、磁盘和进程数；一个坏应用可能影响所有用户。可按需在 systemd 层设置 `MemoryMax` / `CPUQuota`，或后续改成容器方案。
 - **单机、无高可用**：单台服务器、单进程控制面；没有多副本、负载均衡和自动故障转移。重新部署/重启应用时会有短暂中断。
-- **应用崩溃不会自动重启**：控制面重启后会尝试重新拉起数据库里记录的运行时应用；单个应用崩溃后需管理员在后台手动重启。
+- **自动重启有边界**：只对运行期间进程意外退出的应用生效，默认最多连续自动重启 5 次（2s、4s、8s、16s 退避；120 秒内快速反复退出会累计失败次数）；达到上限后标记为启动失败，需要管理员在后台手动重启或修复后重新部署。部署阶段或初始启动失败不会自动恢复；控制面重启后会尝试重新拉起数据库里记录的运行时应用。
 - **访问方式简单**：应用通过端口直连 HTTP，没有自定义域名、HTTPS、统一登录、细粒度访问控制或应用级鉴权；局域网内知道地址的人一般都能访问。
 - **数据库建议 SQLite**：没有内置 PostgreSQL/MySQL/Redis 等数据库服务；SQLite 适合低并发写入，不适合高并发写或大数据量。
 - **Python/Node 运行时限制**：Python 项目使用每用户 venv，Node 项目每次重新安装 `node_modules`；依赖冲突由各用户独立环境承担，大型依赖安装可能较慢或超时。
 - **没有内置备份/监控/审计**：`data/` 需要自行备份；日志轮转、监控告警、访问审计需要额外配置。
 - **管理员单一口令**：后台没有多管理员、角色权限或 SSO；请使用强随机口令并限制后台访问来源。
 - **单用户单项目**：一个用户名只能部署一个项目；多个项目请使用多个用户名。静态站点必须适配 `/<username>/` 前缀。
-- **需要外网依赖源**：安装 Python/npm 依赖时需要访问 PyPI/npm 或内网镜像；完全离线环境需提前打包依赖。
+- **依赖源仍需要可达**：默认已切到清华 PyPI 和 npmmirror 国内镜像，但服务器仍需能访问这些镜像（或自行配置内网镜像）；完全离线环境需提前打包依赖或搭建内网源。
 - **网络配置要求**：防火墙需放行控制面端口和整个应用端口范围；服务器 IP 变化会导致之前发出的访问地址失效。
 
 ### 扩容建议

@@ -59,16 +59,23 @@ SESSION_SECRET_FILE = DATA_DIR / "session_secret.txt"
 BIND_HOST = os.environ.get("LAN_DEPLOY_HOST", "0.0.0.0")
 BIND_PORT = int(os.environ.get("LAN_DEPLOY_PORT", "8787"))
 PUBLIC_URL = (os.environ.get("LAN_DEPLOY_PUBLIC_URL") or "").strip().rstrip("/")
-MAX_UPLOAD = int(os.environ.get("LAN_DEPLOY_MAX_UPLOAD_MB", "64")) * 1024 * 1024
-MAX_UNPACKED = int(os.environ.get("LAN_DEPLOY_MAX_UNPACKED_MB", "256")) * 1024 * 1024
-MAX_FILES = 5000
+MAX_UPLOAD = int(os.environ.get("LAN_DEPLOY_MAX_UPLOAD_MB", "256")) * 1024 * 1024
+MAX_UNPACKED = int(os.environ.get("LAN_DEPLOY_MAX_UNPACKED_MB", "1024")) * 1024 * 1024
+MAX_FILES = int(os.environ.get("LAN_DEPLOY_MAX_FILES", "20000"))
 MAX_FORM = 1024 * 1024
 COOKIE_NAME = "ld_admin"
 APP_PORT_MIN = int(os.environ.get("LAN_DEPLOY_APP_PORT_MIN", "20000"))
 APP_PORT_MAX = int(os.environ.get("LAN_DEPLOY_APP_PORT_MAX", "20999"))
-APP_START_TIMEOUT = float(os.environ.get("LAN_DEPLOY_APP_START_TIMEOUT", "30"))
-APP_INSTALL_TIMEOUT = float(os.environ.get("LAN_DEPLOY_APP_INSTALL_TIMEOUT", "300"))
+APP_START_TIMEOUT = float(os.environ.get("LAN_DEPLOY_APP_START_TIMEOUT", "60"))
+APP_INSTALL_TIMEOUT = float(os.environ.get("LAN_DEPLOY_APP_INSTALL_TIMEOUT", "900"))
 APP_LOG_TAIL_LINES = 200
+AUTO_RESTART_ENABLED = os.environ.get("LAN_DEPLOY_AUTO_RESTART", "1").strip().lower() not in ("0", "false", "no", "off")
+AUTO_RESTART_MAX_ATTEMPTS = max(1, int(os.environ.get("LAN_DEPLOY_AUTO_RESTART_MAX_ATTEMPTS", "5")))
+AUTO_RESTART_STABLE_SECONDS = max(5.0, float(os.environ.get("LAN_DEPLOY_AUTO_RESTART_STABLE_SECONDS", "120")))
+AUTO_RESTART_INTERVAL = max(1.0, float(os.environ.get("LAN_DEPLOY_AUTO_RESTART_INTERVAL", "2")))
+# 默认使用国内镜像；设为官方源可在环境变量中覆盖（例如 https://pypi.org/simple、https://registry.npmjs.org）。
+PYPI_INDEX = (os.environ.get("LAN_DEPLOY_PYPI_INDEX", "https://pypi.tuna.tsinghua.edu.cn/simple") or "").strip()
+NPM_REGISTRY = (os.environ.get("LAN_DEPLOY_NPM_REGISTRY", "https://registry.npmmirror.com") or "").strip()
 
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
 RESERVED = {
@@ -84,6 +91,10 @@ USER_LOCKS_GUARD = threading.Lock()
 USER_LOCKS: dict[str, threading.Lock] = {}
 APP_PROCS: dict[str, subprocess.Popen] = {}
 APP_PROCS_LOCK = threading.Lock()
+AUTO_RESTART_STATE: dict[str, dict] = {}
+AUTO_RESTART_STATE_LOCK = threading.Lock()
+BOOTSTRAP_DONE = threading.Event()
+SHUTDOWN_EVENT = threading.Event()
 
 
 # ---------------------------------------------------------------------------
@@ -439,6 +450,11 @@ def list_runtime_apps() -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def get_app_proc(username: str) -> subprocess.Popen | None:
+    with APP_PROCS_LOCK:
+        return APP_PROCS.get(username)
+
+
 # ---------------------------------------------------------------------------
 # 上传解析与站点存储
 # ---------------------------------------------------------------------------
@@ -655,6 +671,17 @@ def read_log_tail(username: str, lines: int = APP_LOG_TAIL_LINES) -> str:
     return "\n".join(data.splitlines()[-lines:])
 
 
+def append_app_log(username: str, text: str) -> None:
+    """追加应用日志（用于自动重启记录，不截断已有日志）。"""
+    try:
+        path = log_path(username)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(text if text.endswith("\n") else text + "\n")
+    except OSError:
+        pass
+
+
 def app_data_dir(username: str) -> Path:
     path = APP_DATA_DIR / username
     path.mkdir(parents=True, exist_ok=True)
@@ -755,6 +782,13 @@ def build_app_env(username: str, runtime: str, port: int | None = None) -> dict:
         "PIP_NO_INPUT": "1",
         "PIP_DISABLE_PIP_VERSION_CHECK": "1",
     })
+    if PYPI_INDEX:
+        env["PIP_INDEX_URL"] = PYPI_INDEX
+        env["UV_INDEX_URL"] = PYPI_INDEX
+        env["UV_DEFAULT_INDEX"] = PYPI_INDEX
+    if NPM_REGISTRY:
+        env["npm_config_registry"] = NPM_REGISTRY
+        env["NPM_CONFIG_REGISTRY"] = NPM_REGISTRY
     if port is not None:
         env["PORT"] = str(port)
     if runtime == "python":
@@ -1071,7 +1105,14 @@ def stop_app(username: str) -> None:
         traceback.print_exc()
 
 
-def start_app(username: str, runtime: str, root: Path, port: int, install_output: str = "") -> subprocess.Popen:
+def start_app(
+    username: str,
+    runtime: str,
+    root: Path,
+    port: int,
+    install_output: str = "",
+    append_log: bool = False,
+) -> subprocess.Popen:
     manifest = load_manifest(root)
     work_root = manifest_workdir(root, manifest)
     env = build_app_env(username, runtime, port)
@@ -1083,8 +1124,13 @@ def start_app(username: str, runtime: str, root: Path, port: int, install_output
     if install_output:
         header.append(install_output)
     header.append(f"[{utcnow()}] 启动 {runtime}：{label}（PORT={port}）")
+    header_text = "\n\n".join(header) + "\n"
     try:
-        path.write_text("\n\n".join(header) + "\n", encoding="utf-8")
+        if append_log and path.exists() and path.stat().st_size > 0:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write("\n" + header_text)
+        else:
+            path.write_text(header_text, encoding="utf-8")
     except OSError:
         pass
     upsert_app(username, runtime, port, label, "starting")
@@ -1124,8 +1170,175 @@ def restart_app(username: str) -> dict:
                 time.sleep(0.2)
             if port_is_listening(port):
                 port = choose_free_port(username)
-        start_app(username, runtime, root, port, "")
+        start_app(username, runtime, root, port, "", append_log=True)
         return {"ok": True, "username": username, "runtime": runtime, "port": port, "status": "running"}
+
+
+AUTO_RESTART_MAX_DELAY = 60.0
+
+
+def _new_restart_state() -> dict:
+    return {"fails": 0, "next_attempt": 0.0, "started_at": 0.0, "pid": None, "in_progress": False}
+
+
+def _restart_log(username: str, text: str) -> None:
+    append_app_log(username, f"[{utcnow()}] {text}")
+
+
+def _auto_restart_worker(username: str, runtime: str, crash_code, attempt_no: int) -> None:
+    """自动重启一个崩溃的运行时应用；失败时按指数退避重试，超过上限交给管理员。"""
+    stop_retry = False
+    fails = 0
+    delay = 0.0
+    try:
+        with get_user_lock(username):
+            if SHUTDOWN_EVENT.is_set():
+                return
+            app = get_app(username)
+            if not app or app.get("runtime") != runtime or app.get("status") == "failed":
+                return
+            current = get_app_proc(username)
+            if current is not None and current.poll() is None:
+                return
+            # 端口仍在响应时不要重复拉起，避免出现两个实例争抢同一个端口。
+            if app.get("port") and port_is_listening(int(app["port"])):
+                return
+            root = SITES_DIR / username
+            if not root.is_dir():
+                raise ApiError("应用代码目录不存在", 400)
+            stop_app(username)
+            port = int(app["port"]) if app.get("port") else choose_free_port(username)
+            if app.get("port"):
+                deadline = time.time() + 5
+                while port_is_listening(port) and time.time() < deadline:
+                    time.sleep(0.2)
+                if port_is_listening(port):
+                    port = choose_free_port(username)
+            code_text = "未知" if crash_code is None else str(crash_code)
+            _restart_log(
+                username,
+                f"检测到应用进程异常退出（退出码 {code_text}），开始自动重启"
+                f"（第 {attempt_no}/{AUTO_RESTART_MAX_ATTEMPTS} 次）",
+            )
+            set_app_status(username, "restarting")
+            print(f"[{APP_NAME}] 自动重启 {username}（第 {attempt_no}/{AUTO_RESTART_MAX_ATTEMPTS} 次）", flush=True)
+            proc = start_app(username, runtime, root, port, "", append_log=True)
+            _restart_log(username, f"自动重启成功（PID {proc.pid}，端口 {port}）")
+            print(f"[{APP_NAME}] 自动重启成功：{username}（PID {proc.pid}，端口 {port}）", flush=True)
+            with AUTO_RESTART_STATE_LOCK:
+                state = AUTO_RESTART_STATE.setdefault(username, _new_restart_state())
+                state.update(pid=proc.pid, started_at=time.time(), next_attempt=0.0)
+    except Exception as exc:
+        msg = exc.message if isinstance(exc, ApiError) else str(exc)
+        first_line = (msg.splitlines()[0] if msg else repr(exc))[:300]
+        traceback.print_exc()
+        with AUTO_RESTART_STATE_LOCK:
+            state = AUTO_RESTART_STATE.setdefault(username, _new_restart_state())
+            fails = int(state.get("fails", 0)) + 1
+            state["fails"] = fails
+            if fails >= AUTO_RESTART_MAX_ATTEMPTS:
+                stop_retry = True
+                state["next_attempt"] = float("inf")
+            else:
+                delay = min(AUTO_RESTART_MAX_DELAY, 2.0 ** fails)
+                state["next_attempt"] = time.time() + delay
+        if stop_retry:
+            _restart_log(
+                username,
+                f"自动重启失败（第 {fails}/{AUTO_RESTART_MAX_ATTEMPTS} 次）：{first_line}；"
+                "已达最大重试次数，停止自动重启。请在管理后台手动重启或重新部署。",
+            )
+            set_app_status(username, "failed")
+            print(f"[{APP_NAME}] 自动重启失败，已停止重试：{username}（{first_line}）", flush=True)
+        else:
+            _restart_log(
+                username,
+                f"自动重启失败（第 {fails}/{AUTO_RESTART_MAX_ATTEMPTS} 次）：{first_line}；"
+                f"将在 {delay:g}s 后重试。",
+            )
+            set_app_status(username, "restarting")
+            print(
+                f"[{APP_NAME}] 自动重启失败：{username}，{delay:g}s 后重试"
+                f"（{fails}/{AUTO_RESTART_MAX_ATTEMPTS}）",
+                flush=True,
+            )
+    finally:
+        with AUTO_RESTART_STATE_LOCK:
+            state = AUTO_RESTART_STATE.get(username)
+            if state is not None:
+                state["in_progress"] = False
+
+
+def auto_restart_tick() -> None:
+    """检查运行中的应用进程；发现意外退出时交给后台线程自动拉起。"""
+    now = time.time()
+    rows = list_runtime_apps()
+    active = {row["username"] for row in rows}
+    actions: list[tuple] = []
+    with AUTO_RESTART_STATE_LOCK:
+        for username in list(AUTO_RESTART_STATE):
+            if username not in active:
+                AUTO_RESTART_STATE.pop(username, None)
+        for row in rows:
+            username = row["username"]
+            state = AUTO_RESTART_STATE.setdefault(username, _new_restart_state())
+            if state.get("in_progress"):
+                continue
+            if row.get("status") in ("starting", "failed"):
+                continue
+            if now < float(state.get("next_attempt") or 0.0):
+                continue
+            proc = get_app_proc(username)
+            if proc is not None and proc.poll() is None:
+                if state.get("pid") != proc.pid:
+                    state.update(pid=proc.pid, started_at=now, fails=0, next_attempt=0.0)
+                elif state.get("started_at") and now - float(state["started_at"]) >= AUTO_RESTART_STABLE_SECONDS:
+                    state["fails"] = 0
+                continue
+            if proc is None and row.get("port") and port_is_listening(int(row["port"])):
+                # 端口仍然有响应，通常是控制面重启前遗留的进程（已由 bootstrap 接管），不要重复拉起。
+                continue
+            crash_code = proc.returncode if proc is not None else None
+            if proc is not None and state.get("pid") == proc.pid:
+                uptime = now - float(state.get("started_at") or 0.0)
+                state["fails"] = 0 if uptime >= AUTO_RESTART_STABLE_SECONDS else int(state.get("fails", 0)) + 1
+            fails = int(state.get("fails", 0))
+            if fails >= AUTO_RESTART_MAX_ATTEMPTS:
+                state["next_attempt"] = float("inf")
+                actions.append(("giveup", username, crash_code, fails))
+                continue
+            state["in_progress"] = True
+            actions.append(("restart", username, row.get("runtime"), crash_code, fails + 1))
+    for action in actions:
+        if action[0] == "giveup":
+            _, username, crash_code, fails = action
+            code_text = "未知" if crash_code is None else str(crash_code)
+            _restart_log(
+                username,
+                f"检测到应用进程连续快速退出（退出码 {code_text}），自动重启已累计失败 "
+                f"{fails}/{AUTO_RESTART_MAX_ATTEMPTS} 次，停止自动恢复。请在管理后台手动重启或重新部署。",
+            )
+            set_app_status(username, "failed")
+            print(f"[{APP_NAME}] 自动重启达到上限：{username}，已标记为启动失败", flush=True)
+        else:
+            _, username, runtime, crash_code, attempt_no = action
+            threading.Thread(
+                target=_auto_restart_worker,
+                args=(username, runtime, crash_code, attempt_no),
+                daemon=True,
+                name=f"auto-restart-{username}",
+            ).start()
+
+
+def auto_restart_loop() -> None:
+    while not BOOTSTRAP_DONE.is_set():
+        if SHUTDOWN_EVENT.wait(0.25):
+            return
+    while not SHUTDOWN_EVENT.wait(AUTO_RESTART_INTERVAL):
+        try:
+            auto_restart_tick()
+        except Exception:
+            traceback.print_exc()
 
 
 def extract_upload(body: bytes, content_type: str, dest: Path) -> Path:
@@ -1349,8 +1562,21 @@ def bootstrap_apps() -> None:
             traceback.print_exc()
             set_app_status(username, "failed")
 
+    threads: list[threading.Thread] = []
     for row in list_runtime_apps():
-        threading.Thread(target=boot_one, args=(row,), daemon=True).start()
+        t = threading.Thread(target=boot_one, args=(row,), daemon=True)
+        t.start()
+        threads.append(t)
+
+    def mark_done() -> None:
+        for t in threads:
+            t.join()
+        BOOTSTRAP_DONE.set()
+
+    if threads:
+        threading.Thread(target=mark_done, daemon=True, name="bootstrap-wait").start()
+    else:
+        BOOTSTRAP_DONE.set()
 
 
 def _remove_tree_retry(path: Path, attempts: int = 15) -> None:
@@ -1609,6 +1835,14 @@ class Handler(BaseHTTPRequestHandler):
                 "version": VERSION,
                 "approval_mode": get_mode(),
                 "max_upload_mb": MAX_UPLOAD // (1024 * 1024),
+                "max_unpacked_mb": MAX_UNPACKED // (1024 * 1024),
+                "max_files": MAX_FILES,
+                "app_start_timeout_sec": APP_START_TIMEOUT,
+                "app_install_timeout_sec": APP_INSTALL_TIMEOUT,
+                "auto_restart": AUTO_RESTART_ENABLED,
+                "auto_restart_max_attempts": AUTO_RESTART_MAX_ATTEMPTS,
+                "pypi_index": PYPI_INDEX,
+                "npm_registry": NPM_REGISTRY,
                 "static_only": False,
                 "runtimes": ["static", "python", "node"],
                 "app_port_range": [APP_PORT_MIN, APP_PORT_MAX],
@@ -1983,6 +2217,12 @@ SKILL_TEMPLATE = r"""# Web 应用快速上线测试平台 — 给 AI 的部署�
 更大的项目（需要 PostgreSQL/Redis、多个服务、重依赖或独立资源配额）请让用户单独申请虚拟机，
 本服务只负责小型 Web 工具和测试运行。
 
+- 上传限制：单次上传最大 256 MB、解压后最大 1024 MB、最多 20000 个文件。
+- 安装/构建超时 900 秒，启动健康检查超时 60 秒。
+- Python / Node 依赖默认走国内镜像（清华 PyPI 源 / npmmirror npm 源）。
+- 应用运行期间进程意外退出时，平台会自动尝试拉起（默认最多连续 5 次，带退避）；
+  如果仍失败，需要管理员在后台手动重启或重新部署。部署/初始启动失败不会自动恢复。
+
 - 服务根地址：__BASE__
 - 人类申请令牌页面：__BASE__/
 - 本说明：__BASE__/skill.md
@@ -2115,7 +2355,7 @@ Linux / macOS：
 
 ```bash
 zip -qr site.zip . -x ".git/*" "node_modules/*" ".venv/*" "__pycache__/*"
-curl -sS --max-time 300 -X POST "__BASE__/api/deploy" \
+curl -sS --max-time 1200 -X POST "__BASE__/api/deploy" \
   -H "Authorization: Bearer <TOKEN>" \
   -H "Content-Type: application/zip" \
   --data-binary @site.zip
@@ -2125,7 +2365,7 @@ Windows PowerShell：
 
 ```powershell
 Compress-Archive -Path * -DestinationPath site.zip -Force
-curl.exe -sS --max-time 300 -X POST "__BASE__/api/deploy" -H "Authorization: Bearer <TOKEN>" -H "Content-Type: application/zip" --data-binary "@site.zip"
+curl.exe -sS --max-time 1200 -X POST "__BASE__/api/deploy" -H "Authorization: Bearer <TOKEN>" -H "Content-Type: application/zip" --data-binary "@site.zip"
 ```
 
 其他支持的格式：
@@ -2833,7 +3073,16 @@ def main() -> None:
     print(f"[{APP_NAME}] 数据目录:          {DATA_DIR}", flush=True)
     print(f"[{APP_NAME}] 当前审核模式:      {get_mode()}", flush=True)
     print(f"[{APP_NAME}] 应用端口范围:      {APP_PORT_MIN}-{APP_PORT_MAX}", flush=True)
+    print(
+        f"[{APP_NAME}] 自动拉起:          "
+        + (f"已启用（最多连续 {AUTO_RESTART_MAX_ATTEMPTS} 次）" if AUTO_RESTART_ENABLED else "已禁用"),
+        flush=True,
+    )
+    print(f"[{APP_NAME}] Python 依赖源:     {PYPI_INDEX or '系统默认'}", flush=True)
+    print(f"[{APP_NAME}] Node 依赖源:       {NPM_REGISTRY or '系统默认'}", flush=True)
     threading.Thread(target=bootstrap_apps, daemon=True).start()
+    if AUTO_RESTART_ENABLED:
+        threading.Thread(target=auto_restart_loop, daemon=True, name="auto-restart").start()
     def _handle_sigterm(signum, frame):
         raise KeyboardInterrupt
     try:
@@ -2845,6 +3094,7 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\n[Web 应用快速上线测试平台] 正在停止…", flush=True)
     finally:
+        SHUTDOWN_EVENT.set()
         with APP_PROCS_LOCK:
             running = list(APP_PROCS.keys())
         for name in running:
