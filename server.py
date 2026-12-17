@@ -2474,7 +2474,7 @@ body { margin:0; background:var(--paper); color:var(--ink); font-family:"Inter",
 .hero h1 .line:nth-child(1) > span { animation-name:fadeUp; }
 .hero-inline-num { display:inline-block; font-family:"Inter", sans-serif; font-style:normal; font-weight:900; font-size:1.42em; line-height:.78; color:var(--orange); letter-spacing:-.04em; margin-right:.08em; transform-origin:50% 82%; animation:stamp 1.6s cubic-bezier(.22,1,.36,1) infinite; will-change:transform; }
 .hero h1 .line > .hero-tags { display:flex; flex-wrap:wrap; gap:.42em; }
-.hero-lead { margin:18px 0 0; max-width:700px; font-size:15.5px; line-height:1.8; color:var(--muted); animation:fadeUp .9s cubic-bezier(.16,1,.3,1) .42s both; }
+.hero-lead { margin:18px 0 0; max-width:700px; font-size:16px; line-height:1.8; color:var(--muted); animation:fadeUp .9s cubic-bezier(.16,1,.3,1) .42s both; }
 .steps { display:grid; grid-template-columns:minmax(0,1fr) 56px minmax(0,1fr); padding-top:30px; align-items:stretch; }
 .step { min-width:0; padding:28px; border:1px solid var(--ink); }
 .step-one { background:var(--ink); color:var(--paper); animation:cardInLeft 1s cubic-bezier(.16,1,.3,1) .64s both; }
@@ -2485,10 +2485,10 @@ body { margin:0; background:var(--paper); color:var(--ink); font-family:"Inter",
 .step-two .step-num { animation-delay:.9s; }
 .step-kicker { margin:0 0 7px; font-family:var(--mono); font-size:9.5px; letter-spacing:.17em; color:var(--muted); text-transform:uppercase; }
 .step h2 { margin:0; font-size:30px; line-height:1.18; font-weight:800; letter-spacing:-.02em; }
-.step-desc { margin:0 0 18px; color:var(--muted); font-size:14.5px; line-height:1.75; }
+.step-desc { margin:0 0 18px; color:var(--muted); font-size:15px; line-height:1.75; }
 .step-one .step-kicker, .step-one .step-desc, .step-one .hint, .step-one .field-label { color:#BDB9AE; }
 .step-arrow { display:flex; align-items:center; justify-content:center; font-weight:900; font-size:32px; color:var(--ink); animation:arrowIn .9s cubic-bezier(.16,1,.3,1) .86s both; }
-.field-label { display:block; margin-bottom:8px; font-family:var(--mono); font-size:10.5px; letter-spacing:.06em; color:var(--muted); }
+.field-label { display:block; margin-bottom:8px; font-family:var(--mono); font-size:11px; letter-spacing:.06em; color:var(--muted); }
 .field-row { display:flex; gap:10px; align-items:stretch; }
 input[type=text], input:not([type]) { flex:1; min-width:0; height:50px; padding:0 14px; border:1px solid var(--ink); border-radius:0; background:var(--paper); color:var(--ink); font:inherit; font-size:15px; outline:none; transition:background .18s, box-shadow .18s; }
 input::placeholder { color:#8E8B82; }
@@ -2501,7 +2501,7 @@ button { border:1px solid var(--ink); border-radius:0; background:transparent; c
 .btn-primary:hover:not(:disabled) { background:var(--paper); color:var(--ink); }
 .btn-primary:active:not(:disabled) { transform:translateY(1px); }
 button:disabled { opacity:.42; cursor:not-allowed; }
-.hint { margin:12px 0 0; font-family:var(--mono); font-size:11px; line-height:1.7; color:var(--muted); }
+.hint { margin:12px 0 0; font-family:var(--mono); font-size:12.5px; line-height:1.75; color:var(--muted); }
 .hint code { font-family:inherit; color:var(--ink); background:rgba(28,28,26,.06); padding:1px 4px; }
 .step-one .hint code { color:var(--paper); background:rgba(240,239,235,.12); }
 .result { margin-top:18px; padding:16px; border:1px solid var(--ink); background:var(--paper-2); animation:rise .45s cubic-bezier(.16,1,.3,1) both; }
@@ -2520,7 +2520,7 @@ button:disabled { opacity:.42; cursor:not-allowed; }
 .mini-btn:hover { background:var(--ink); color:var(--paper); }
 .terminal { border:1px solid var(--ink); background:var(--ink); color:var(--paper); animation:fadeUp .9s cubic-bezier(.16,1,.3,1) 1s both; }
 .terminal-head { display:flex; justify-content:space-between; gap:12px; padding:10px 14px; border-bottom:1px solid rgba(240,239,235,.24); font-family:var(--mono); font-size:9.5px; letter-spacing:.16em; color:#BEBAB0; text-transform:uppercase; }
-.terminal pre { margin:0; padding:16px 14px; min-height:182px; white-space:pre-wrap; word-break:break-word; font-family:var(--mono); font-size:12px; line-height:1.8; color:var(--paper); background:transparent; }
+.terminal pre { margin:0; padding:16px 14px; min-height:182px; white-space:pre-wrap; word-break:break-word; font-family:var(--mono); font-size:13px; line-height:1.8; color:var(--paper); background:transparent; }
 .terminal pre::after { content:"▌"; color:var(--paper); margin-left:2px; }
 .copy-btn { display:inline-flex; align-items:center; justify-content:center; margin-top:14px; height:44px; padding:0 18px; background:var(--paper); color:var(--ink); font-weight:700; font-size:13px; transition:background .16s,color .16s; animation:fadeUp .9s cubic-bezier(.16,1,.3,1) 1.08s both; }
 .copy-btn:hover:not(:disabled) { background:var(--ink); color:var(--paper); }
@@ -2615,7 +2615,7 @@ button:disabled { opacity:.42; cursor:not-allowed; }
           <button id="submit-btn" class="btn-primary" type="submit">申请 Token</button>
         </div>
       </form>
-      <p class="hint">2-32 位小写字母、数字、<code>-</code>、<code>_</code>；令牌只显示一次，请妥善保存。</p>
+      <p class="hint">2-32 位小写字母、数字、<code>-</code>、<code>_</code></p>
       <div id="result" class="result" aria-live="polite" hidden></div>
     </article>
 
