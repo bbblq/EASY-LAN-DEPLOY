@@ -1178,7 +1178,14 @@ AUTO_RESTART_MAX_DELAY = 60.0
 
 
 def _new_restart_state() -> dict:
-    return {"fails": 0, "next_attempt": 0.0, "started_at": 0.0, "pid": None, "in_progress": False}
+    return {
+        "fails": 0,
+        "next_attempt": 0.0,
+        "started_at": 0.0,
+        "pid": None,
+        "auto_started": False,
+        "in_progress": False,
+    }
 
 
 def _restart_log(username: str, text: str) -> None:
@@ -1227,7 +1234,7 @@ def _auto_restart_worker(username: str, runtime: str, crash_code, attempt_no: in
             print(f"[{APP_NAME}] 自动重启成功：{username}（PID {proc.pid}，端口 {port}）", flush=True)
             with AUTO_RESTART_STATE_LOCK:
                 state = AUTO_RESTART_STATE.setdefault(username, _new_restart_state())
-                state.update(pid=proc.pid, started_at=time.time(), next_attempt=0.0)
+                state.update(pid=proc.pid, started_at=time.time(), next_attempt=0.0, auto_started=True)
     except Exception as exc:
         msg = exc.message if isinstance(exc, ApiError) else str(exc)
         first_line = (msg.splitlines()[0] if msg else repr(exc))[:300]
@@ -1291,7 +1298,7 @@ def auto_restart_tick() -> None:
             proc = get_app_proc(username)
             if proc is not None and proc.poll() is None:
                 if state.get("pid") != proc.pid:
-                    state.update(pid=proc.pid, started_at=now, fails=0, next_attempt=0.0)
+                    state.update(pid=proc.pid, started_at=now, fails=0, next_attempt=0.0, auto_started=False)
                 elif state.get("started_at") and now - float(state["started_at"]) >= AUTO_RESTART_STABLE_SECONDS:
                     state["fails"] = 0
                 continue
@@ -1299,9 +1306,12 @@ def auto_restart_tick() -> None:
                 # 端口仍然有响应，通常是控制面重启前遗留的进程（已由 bootstrap 接管），不要重复拉起。
                 continue
             crash_code = proc.returncode if proc is not None else None
-            if proc is not None and state.get("pid") == proc.pid:
+            if proc is not None and state.get("pid") == proc.pid and state.get("auto_started"):
                 uptime = now - float(state.get("started_at") or 0.0)
                 state["fails"] = 0 if uptime >= AUTO_RESTART_STABLE_SECONDS else int(state.get("fails", 0)) + 1
+            elif proc is not None:
+                # 初次部署或管理员手动启动的进程崩溃，不计入“连续自动重启失败”次数。
+                state["fails"] = 0
             fails = int(state.get("fails", 0))
             if fails >= AUTO_RESTART_MAX_ATTEMPTS:
                 state["next_attempt"] = float("inf")
