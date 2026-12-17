@@ -1919,10 +1919,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             data = asset.read_bytes()
             ctype = mimetypes.guess_type(asset.name)[0] or "application/octet-stream"
+            cache_control = (
+                "no-cache, max-age=0, must-revalidate"
+                if asset.name == "logo.png"
+                else "public, max-age=3600"
+            )
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Connection", "close")
             self.end_headers()
@@ -2432,7 +2437,7 @@ LANDING_TEMPLATE = r"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Web 应用快速上线测试平台</title>
 <link rel="alternate" type="text/markdown" href="/skill.md">
-<link rel="icon" type="image/png" href="/assets/logo.png">
+<link rel="icon" type="image/png" href="/assets/logo.png?v=20261217">
 <style>
 @font-face { font-family:"Inter"; src:url("/assets/inter-400.ttf") format("truetype"); font-weight:400; font-style:normal; font-display:swap; }
 @font-face { font-family:"Inter"; src:url("/assets/inter-600.ttf") format("truetype"); font-weight:600; font-style:normal; font-display:swap; }
@@ -2573,7 +2578,7 @@ button:disabled { opacity:.42; cursor:not-allowed; }
 <div class="page">
   <header class="topbar">
     <div class="brand">
-      <div class="mark-wrap"><img src="/assets/logo.png" alt="Jieli logo"></div>
+      <div class="mark-wrap"><img src="/assets/logo.png?v=20261217" alt="Jieli logo"></div>
       <div class="wordmark">Web 应用快速上线测试平台<span>企业内部 · 快速测试部署</span></div>
     </div>
     <div class="meta">
@@ -2789,7 +2794,7 @@ LOGIN_TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Web 应用快速上线测试平台 · 管理后台登录</title>
-<link rel="icon" type="image/png" href="/assets/logo.png">
+<link rel="icon" type="image/png" href="/assets/logo.png?v=20261217">
 <style>
 body { margin:0; background:#f3f5f9; color:#1c2430; font:15px/1.65 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
 .card { max-width:440px; margin:80px auto; background:#fff; border:1px solid #dde3ec; border-radius:14px; padding:28px; box-shadow:0 6px 24px rgba(20,30,50,.05); }
@@ -2806,7 +2811,7 @@ a { color:#2563eb; text-decoration:none; }
 </head>
 <body>
 <div class="card">
-  <div class="brand"><img src="/assets/logo.png" alt="Jieli logo"><h1>Web 应用快速上线测试平台</h1></div>
+  <div class="brand"><img src="/assets/logo.png?v=20261217" alt="Jieli logo"><h1>Web 应用快速上线测试平台</h1></div>
   <p>管理后台登录 · 请输入管理员令牌。它保存在服务端的 <code>data/admin_token.txt</code>，首次启动时也会打印在日志里。</p>
   __ERROR__
   <form method="post" action="/admin/login">
@@ -2826,7 +2831,7 @@ ADMIN_TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Web 应用快速上线测试平台 · 管理后台</title>
-<link rel="icon" type="image/png" href="/assets/logo.png">
+<link rel="icon" type="image/png" href="/assets/logo.png?v=20261217">
 <style>
 body { margin:0; background:#f3f5f9; color:#1c2430; font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
 .wrap { max-width:1040px; margin:0 auto; padding:26px 16px 64px; }
@@ -2863,7 +2868,7 @@ a:hover { text-decoration:underline; }
 <body>
 <div class="wrap">
   <header>
-    <div class="brand"><img src="/assets/logo.png" alt="Jieli logo"><h1>Web 应用快速上线测试平台 管理后台</h1></div>
+    <div class="brand"><img src="/assets/logo.png?v=20261217" alt="Jieli logo"><h1>Web 应用快速上线测试平台 管理后台</h1></div>
     <div class="row">
       <a href="/" target="_blank" rel="noopener">打开首页</a>
       <form method="post" action="/admin/logout" class="inline"><button class="secondary" type="submit">退出登录</button></form>
